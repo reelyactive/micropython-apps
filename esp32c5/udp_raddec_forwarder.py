@@ -3,6 +3,7 @@
 
 
 import bluetooth
+import machine
 import network
 import socket
 import struct
@@ -25,25 +26,17 @@ def connect_wifi():
     Connects the microcontroller to the WiFi network.
 
     Returns:
-        boolean: True if connected, False otherwise.
+        boolean: True if connected.
     """
-    wlan = network.WLAN(network.STA_IF)
+    wlan = network.WLAN()
     wlan.active(True)
     if not wlan.isconnected():
-        print("Connecting to WiFi...")
+        print('Connecting to WiFi SSID:', WIFI_SSID)
         wlan.connect(WIFI_SSID, WIFI_PASS)
-
-        for _ in range(10):
-            if wlan.isconnected():
-                break
-            time.sleep(1)
-    
-    if wlan.isconnected():
-        print("WiFi connected with IP:", wlan.ifconfig()[0])
-        return True
-    else:
-        print("WiFi Connection Failed")
-        return False
+        while not wlan.isconnected():
+            machine.idle()
+    print('WiFi connected with IP:', wlan.ifconfig()[0])
+    return True
 
 
 def send_udp_packet(message):
