@@ -59,7 +59,7 @@ def send_udp_packet(message):
         return False
 
 
-def create_binary_raddec(tx_addr_type, tx_addr, rssi, rx_addr):
+def create_binary_raddec(tx_addr_type, tx_addr, rssi, rx_addr, adv_type, adv_data):
     """
     Converts the given BLE advertisement packet into a binary raddec.
 
@@ -72,11 +72,13 @@ def create_binary_raddec(tx_addr_type, tx_addr, rssi, rx_addr):
         rx_addr (bytes): The microcontroller's BLE radio address.
 
     Returns:
-        bytes: The binary raddec.
+        bytearray: The binary raddec.
     """
-    length = 21 # TODO: make dynamic when appending BLE packet data
     id_type = 0x02 if tx_addr_type == 0x00 else 0x03
     encoded_rssi = rssi - 127
+    packet = reconstruct_packet(tx_addr_type, tx_addr, adv_type, adv_data)
+    length = 24 + len(packet)
+    raddec = bytearray(length)
 
     # Format String:
     # > : Big Endian
@@ -89,15 +91,51 @@ def create_binary_raddec(tx_addr_type, tx_addr, rssi, rx_addr):
     # B : Unsigned char (1 byte) -> Number of decodings
     # B : Unsigned char (1 byte) -> Receiver ID type
     # 6s: char[] (6 bytes) -> Receiver ID
-    raddec = struct.pack('>BHB6sBBBB6s', 0x10, length, id_type, tx_addr, 0x01,
-                         encoded_rssi, 0x01, 0x02, rx_addr)
+    # B : Unsigned char (1 byte) -> Packets flag
+    # B : Unsigned char (1 byte) -> Number of packets
+    # B : Unsigned char (1 byte) -> Length of packet
+    struct.pack_into('>BHB6sBBBB6sBBB', raddec, 0, 0x10, length, id_type,
+                     tx_addr, 0x01, encoded_rssi, 0x01, 0x02, rx_addr, 0xf1,
+                     0x01, len(packet))
+    raddec[23 : 23 + len(packet)] = packet
+    raddec[23 + len(packet)] = 0
 
     # The checksum is the sum of all bytes
     checksum = 0
     for byte in raddec:
         checksum = (checksum + byte) & 0xff
+    raddec[23 + len(packet)] = checksum
 
-    return raddec + struct.pack('B', checksum)
+    return raddec
+
+
+def reconstruct_packet(tx_addr_type, tx_addr, adv_type, adv_data):
+    """
+    Reconstructs a BLE advertisement packet from the given parts.
+
+    Args:
+        tx_addr_type (int): The type of advertiser address.
+        tx_addr (bytes): The advertiser address.
+        adv_type (int): The type of advertisement (per the bluetooth module).
+        adv_data (bytes): The advertisement PDU.
+
+    Returns:
+        bytearray: The reconstructed packet.
+    """
+    TYPES_MAP = (0, 1, 6, 2, 4)
+    corrected_type = TYPES_MAP[adv_type] if adv_type < len(TYPES_MAP) else 0
+    header = (tx_addr_type * 0x4000) + (corrected_type * 0x100) + len(adv_data)
+    packet = bytearray(6 + len(adv_data))
+    struct.pack_into('>H', packet, 0, header)
+    packet[2] = tx_addr[5]
+    packet[3] = tx_addr[4]
+    packet[4] = tx_addr[3]
+    packet[5] = tx_addr[2]
+    packet[6] = tx_addr[1]
+    packet[7] = tx_addr[0]
+    packet[8 : 8 + len(adv_data)] = adv_data
+
+    return packet
 
 
 def scan_callback(event, data):
@@ -111,7 +149,7 @@ def scan_callback(event, data):
     if event == _IRQ_SCAN_RESULT:
         tx_addr_type, tx_addr, adv_type, rssi, adv_data = data
 
-        raddec = create_binary_raddec(tx_addr_type, tx_addr, rssi, rx_addr)
+        raddec = create_binary_raddec(tx_addr_type, tx_addr, rssi, rx_addr, adv_type, adv_data)
         send_udp_packet(raddec)
 
 
